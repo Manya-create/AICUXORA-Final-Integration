@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+python-dotenv
+PyJWT
+pwdlib[argon2]
+python-multipart
+pydantic
+google-genai
+openai
+pypdf

@@ -1,0 +1,6 @@
+streamlit>=1.40,<2
+requests>=2.31
+plotly>=5.20
+pandas>=2.0
+pypdf>=4.0
+python-docx>=1.1

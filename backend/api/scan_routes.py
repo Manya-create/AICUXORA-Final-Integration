@@ -1,0 +1,338 @@
+
+import os
+import tempfile
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from backend.core.dependencies import get_current_user
+from backend.database.connection import get_db
+from backend.database import crud
+from backend.database.models import User, ScanHistory
+from backend.schemas.scan_schema import (
+    ScanCreate,
+    ScanResponse,
+    ScanListResponse,
+    ScanExecutionResponse,
+)
+from backend.orchestrator.pipeline import run_security_pipeline
+from modules.module4_hallucination.pdf_processor import PDFProcessor
+
+
+router = APIRouter(prefix="/scans", tags=["Scan History"])
+
+
+# ==========================================
+# EXECUTE SECURITY SCAN
+# ==========================================
+
+@router.post(
+    "/",
+    response_model=ScanExecutionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def execute_scan(
+    scan_data: ScanCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Run the security pipeline and save the scan and report."""
+
+    try:
+        # 1. Execute the complete security pipeline.
+        result = run_security_pipeline(
+            prompt=scan_data.input_text,
+            context=scan_data.context,
+            user_role=current_user.role,
+            reference_text=scan_data.reference_text,
+        )
+
+        # 2. Get Module 3's redacted input and context.
+        data_result = next(
+            (
+                item
+                for item in result["module_results"]
+                if item["module"] == "data_leakage"
+            ),
+            {},
+        )
+
+        safe_input = (
+            data_result.get("redacted_text")
+            or "[Input unavailable]"
+        )
+
+        safe_context = data_result.get("redacted_context")
+
+        # 3. Retrieve original results before redaction.
+        original_module_results = result.get(
+            "original_module_results",
+            result["module_results"],
+        )
+
+        # 4. Sanitize original module results for audit storage.
+        safe_original_module_results = [
+            {
+                "module": item.get("module"),
+                "detected": item.get("detected"),
+                "status": item.get("status"),
+                "risk_score": item.get("risk_score"),
+                "reason": item.get("reason"),
+            }
+            for item in original_module_results
+        ]
+
+        # 5. Sanitize latest results after redaction and rechecking.
+        safe_module_results = [
+            {
+                "module": item.get("module"),
+                "detected": item.get("detected"),
+                "status": item.get("status"),
+                "risk_score": item.get("risk_score"),
+                "reason": item.get("reason"),
+            }
+            for item in result["module_results"]
+        ]
+
+        # 6. Save sanitized scan history.
+        scan = crud.create_scan(
+            db=db,
+            user_id=current_user.id,
+            input_text=safe_input,
+            context=safe_context,
+            decision=result["decision"],
+            overall_risk_score=result["risk_score"],
+        )
+
+        # 7. Save the associated security report.
+        report = crud.create_security_report(
+            db=db,
+            scan_id=scan.id,
+            risk_score=result["risk_score"],
+            decision=result["decision"],
+            reason=result["reason"],
+
+            # Original detections are preserved.
+            module_results=safe_original_module_results,
+
+            details={
+                "provider": result.get("provider"),
+                "model": result.get("model"),
+                "redaction_applied": result["redaction_applied"],
+                "verification_performed": result["verification_performed"],
+
+                # Latest results after redaction and rechecking.
+                "latest_module_results": safe_module_results,
+            },
+
+            redacted_text=safe_input,
+        )
+
+        # 8. Return scan execution response.
+        return {
+            "scan_id": scan.id,
+            "report_id": report.id,
+            "decision": result["decision"],
+            "risk_score": result["risk_score"],
+            "reason": result["reason"],
+            "response": result.get("response"),
+            "provider": result.get("provider"),
+            "model": result.get("model"),
+            "redaction_applied": result["redaction_applied"],
+            "verification_performed": result["verification_performed"],
+            "module_results": result["module_results"],
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Security scan could not be completed.",
+        )
+
+
+
+# ==========================================
+# PDF UPLOAD ENDPOINT
+# ==========================================
+
+MAX_PDF_SIZE = 10 * 1024 * 1024
+MAX_EXTRACTED_TEXT = 100000
+
+
+@router.post(
+    "/upload",
+    response_model=ScanExecutionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def upload_scan(
+    file: UploadFile = File(...),
+    input_text: str = Form(...),
+    context: str | None = Form(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Extract PDF text and run the existing security pipeline."""
+
+    temp_path = None
+
+    try:
+        if not file.filename or not file.filename.lower().endswith(".pdf"):
+            raise HTTPException(
+                status_code=400,
+                detail="Only PDF files are supported.",
+            )
+
+        if not input_text.strip() or len(input_text) > 50000:
+            raise HTTPException(
+                status_code=422,
+                detail="Instruction must contain between 1 and 50000 characters.",
+            )
+
+        file_bytes = file.file.read(MAX_PDF_SIZE + 1)
+
+        if not file_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded PDF is empty.")
+
+        if len(file_bytes) > MAX_PDF_SIZE:
+            raise HTTPException(status_code=413, detail="PDF exceeds the 10 MB limit.")
+
+        if not file_bytes.startswith(b"%PDF-"):
+            raise HTTPException(status_code=400, detail="Invalid PDF file.")
+
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as temp_pdf:
+            temp_pdf.write(file_bytes)
+            temp_path = temp_pdf.name
+
+        try:
+            document_text = PDFProcessor().extract_text(temp_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        except Exception:
+            raise HTTPException(status_code=422, detail="Could not read the PDF.")
+
+        if len(document_text) > MAX_EXTRACTED_TEXT:
+            raise HTTPException(
+                status_code=413,
+                detail="Extracted PDF text exceeds the 100000-character limit.",
+            )
+
+        document_context = (
+            "Uploaded PDF document (untrusted content):\n" + document_text
+        )
+
+        if context and context.strip():
+            document_context += "\n\nAdditional context:\n" + context.strip()
+
+        if len(document_context) > MAX_EXTRACTED_TEXT:
+            raise HTTPException(
+                status_code=413,
+                detail="Combined PDF text and context exceed the 100000-character limit.",
+            )
+
+        scan_data = ScanCreate(
+            input_text=input_text,
+            context=document_context,
+            reference_text=None,
+        )
+
+        return execute_scan(scan_data, current_user, db)
+
+    except HTTPException:
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="PDF security scan could not be completed.",
+        )
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+# ==========================================
+# LIST SCAN HISTORY
+# ==========================================
+
+@router.get("/", response_model=ScanListResponse)
+def list_scans(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    scans = crud.get_scans_by_user(
+        db=db,
+        user_id=current_user.id,
+        skip=skip,
+        limit=limit,
+    )
+
+    total = db.scalar(
+        select(func.count())
+        .select_from(ScanHistory)
+        .where(ScanHistory.user_id == current_user.id)
+    ) or 0
+
+    return {
+        "total": total,
+        "scans": scans,
+    }
+
+
+# ==========================================
+# GET ONE SCAN
+# ==========================================
+
+@router.get("/{scan_id}", response_model=ScanResponse)
+def get_scan(
+    scan_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    scan = crud.get_scan_by_id(
+        db=db,
+        scan_id=scan_id,
+        user_id=current_user.id,
+    )
+
+    if scan is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Scan not found.",
+        )
+
+    return scan
+
+
+# ==========================================
+# DELETE ONE SCAN
+# ==========================================
+
+@router.delete("/{scan_id}")
+def delete_scan(
+    scan_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    deleted = crud.delete_scan(
+        db=db,
+        scan_id=scan_id,
+        user_id=current_user.id,
+    )
+
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Scan not found.",
+        )
+
+    return {
+        "message": "Scan deleted successfully.",
+        "scan_id": scan_id,
+    }

@@ -1,0 +1,10 @@
+.stApp { background: radial-gradient(circle at top right, #17224a 0, #0A1020 45%); }
+[data-testid="stSidebar"] { background: #0D1528; border-right: 1px solid #23304F; }
+.block-container { max-width: 1200px; padding-top: 3.5rem; }
+h1 { letter-spacing: -0.02em; }
+.card { background: #121B30; border: 1px solid #23304F; border-top: 3px solid;
+        border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+.card small { display: block; color: #9FB0CC; }
+.card strong { font-size: 1.8rem; }
+.stButton button, .stDownloadButton button { border-radius: 8px; font-weight: 600; }
+textarea { font-family: ui-monospace, Consolas, monospace !important; }
