@@ -1,2 +1,25 @@
-﻿-r backend/requirements.txt
--r modules/requirements.txt
+﻿fastapi
+uvicorn[standard]
+sqlalchemy
+python-dotenv
+PyJWT
+pwdlib[argon2]
+python-multipart
+pydantic
+google-genai
+openai
+pypdf
+presidio-analyzer
+presidio-anonymizer
+spacy
+sentence-transformers
+scikit-learn
+numpy
+joblib
+Pillow
+python-docx
+nltk
+pytesseract
+PyMuPDF
+PyPDF2
+https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.8.0/en_core_web_lg-3.8.0-py3-none-any.whl
