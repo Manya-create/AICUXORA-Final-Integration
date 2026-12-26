@@ -17,7 +17,16 @@ from presidio_analyzer import (
 
 analyzer = AnalyzerEngine()
 
-nlp = spacy.load("en_core_web_lg")
+_nlp = None
+
+
+def get_nlp():
+    global _nlp
+
+    if _nlp is None:
+        _nlp = spacy.load("en_core_web_lg")
+
+    return _nlp
 
 
 # =========================================================
@@ -245,8 +254,6 @@ class OrganizationRecognizer(EntityRecognizer):
             name="CustomOrganizationRecognizer"
         )
 
-        self.nlp = nlp
-
         self.known_organizations = {
             "veeva",
             "pfizer",
@@ -299,7 +306,7 @@ class OrganizationRecognizer(EntityRecognizer):
 
     def analyze(self, text, entities, nlp_artifacts=None):
 
-        doc = self.nlp(text)
+        doc = get_nlp()(text)
 
         results = []
 

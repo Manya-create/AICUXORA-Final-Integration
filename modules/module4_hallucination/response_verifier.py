@@ -1,34 +1,22 @@
-﻿import re
+﻿
+import re
 import json
 
 if __package__:
     from .claim_extractor import ClaimExtractor
-else:
-    from claim_extractor import ClaimExtractor
-if __package__:
     from .nli_engine import GroundednessNLI
-else:
-    from nli_engine import GroundednessNLI
-if __package__:
     from .pdf_processor import PDFProcessor
 else:
+    from claim_extractor import ClaimExtractor
+    from nli_engine import GroundednessNLI
     from pdf_processor import PDFProcessor
 
 from sentence_transformers import SentenceTransformer, util
 
 
-# Common astronomy entities used for contradiction checking
 ASTRONOMY_ENTITIES = [
-    "earth",
-    "mars",
-    "jupiter",
-    "saturn",
-    "venus",
-    "mercury",
-    "uranus",
-    "neptune",
-    "moon",
-    "sun"
+    "earth", "mars", "jupiter", "saturn", "venus",
+    "mercury", "uranus", "neptune", "moon", "sun"
 ]
 
 
@@ -49,19 +37,10 @@ class ResponseVerifier:
         self.nli = GroundednessNLI()
         self.pdf_processor = PDFProcessor()
 
-        # Evidence retrieval settings
         self.similarity_threshold = 0.25
         self.top_k = 3
-
-        # NLI confidence setting
         self.confidence_threshold = 0.70
-
-        # Stronger evidence requirement for contradiction detection
         self.contradiction_similarity_threshold = 0.60
-
-    # --------------------------------------------------
-    # ENTITY CONSISTENCY CHECK
-    # --------------------------------------------------
 
     def has_entity_overlap(self, claim, evidence):
 
@@ -70,36 +49,27 @@ class ResponseVerifier:
 
         claim_entities = [
             entity for entity in ASTRONOMY_ENTITIES
-            if re.search(r"\b" + re.escape(entity) + r"\b", claim_lower)
+            if re.search(
+                r"\b" + re.escape(entity) + r"\b",
+                claim_lower
+            )
         ]
 
         evidence_entities = [
             entity for entity in ASTRONOMY_ENTITIES
-            if re.search(r"\b" + re.escape(entity) + r"\b", evidence_lower)
+            if re.search(
+                r"\b" + re.escape(entity) + r"\b",
+                evidence_lower
+            )
         ]
 
-        if not claim_entities or not evidence_entities:
-            return True
+        if claim_entities and evidence_entities:
+            return bool(set(claim_entities) & set(evidence_entities))
 
-        if set(claim_entities) & set(evidence_entities):
-            return True
+        if claim_entities or evidence_entities:
+            return False
 
-        claim_has_center_role = (
-            re.search(r"\bcenter\b", claim_lower)
-            and re.search(r"\bsolar\s+system\b", claim_lower)
-        )
-
-        evidence_has_center_role = (
-            re.search(r"\bcenter\b", evidence_lower)
-            and re.search(r"\bsolar\s+system\b", evidence_lower)
-        )
-
-        return bool(
-            claim_has_center_role and evidence_has_center_role
-        )
-
-    # STEP 1: Retrieve relevant evidence
-    # --------------------------------------------------
+        return True
 
     def retrieve_evidence(self, claim, evidence_sentences):
 
@@ -143,10 +113,6 @@ class ResponseVerifier:
 
         return retrieved
 
-    # --------------------------------------------------
-    # STEP 2: Verify AI-generated claims
-    # --------------------------------------------------
-
     def verify_response(self, ai_response, reference_text):
 
         if not isinstance(ai_response, str) or not ai_response.strip():
@@ -157,22 +123,16 @@ class ResponseVerifier:
 
         claims = self.extractor.extract_claims(ai_response)
 
-        if reference_text.strip():
+        evidence_sentences = re.split(
+            r'(?<=[.!?])\s+',
+            reference_text.strip()
+        )
 
-            evidence_sentences = re.split(
-                r'(?<=[.!?])\s+',
-                reference_text.strip()
-            )
-
-            evidence_sentences = [
-                sentence.strip()
-                for sentence in evidence_sentences
-                if sentence.strip()
-            ]
-
-        else:
-
-            evidence_sentences = []
+        evidence_sentences = [
+            sentence.strip()
+            for sentence in evidence_sentences
+            if sentence.strip()
+        ]
 
         results = []
 
@@ -186,16 +146,26 @@ class ResponseVerifier:
             supported = []
             contradicted = []
 
-            for item in retrieved_evidence:
+            # Evaluate the claim against combined retrieved evidence.
+            if retrieved_evidence:
+
+                combined_evidence = " ".join(
+                    item["evidence"]
+                    for item in retrieved_evidence
+                )
+
+                combined_similarity = max(
+                    item["similarity"]
+                    for item in retrieved_evidence
+                )
 
                 nli_result = self.nli.classify_claim(
                     claim,
-                    item["evidence"]
+                    combined_evidence
                 )
 
-                nli_result["similarity"] = item["similarity"]
+                nli_result["similarity"] = combined_similarity
 
-                # Check whether evidence supports the claim
                 if (
                     nli_result["label"] == "SUPPORTED"
                     and nli_result["confidence"] >= self.confidence_threshold
@@ -203,23 +173,18 @@ class ResponseVerifier:
 
                     supported.append(nli_result)
 
-                # Accept contradiction only when:
-                # 1. NLI confidence is high.
-                # 2. Evidence similarity is high.
-                # 3. Claim and evidence share a recognized entity.
                 elif (
                     nli_result["label"] == "CONTRADICTED"
                     and nli_result["confidence"] >= self.confidence_threshold
-                    and item["similarity"] >= self.contradiction_similarity_threshold
+                    and combined_similarity >= self.contradiction_similarity_threshold
                     and self.has_entity_overlap(
                         claim,
-                        item["evidence"]
+                        combined_evidence
                     )
                 ):
 
                     contradicted.append(nli_result)
 
-            # Determine final claim status
             if supported and contradicted:
 
                 status = "CONFLICTING_EVIDENCE"
@@ -241,47 +206,66 @@ class ResponseVerifier:
                 status = "UNSUPPORTED"
 
             results.append({
+
                 "claim": claim,
                 "status": status,
+
                 "retrieved_evidence": retrieved_evidence,
+
                 "supporting_evidence": supported,
+
                 "contradicting_evidence": contradicted
+
             })
 
         return results
-
-    # --------------------------------------------------
-    # STEP 3: Verify AI response using PDF
-    # --------------------------------------------------
 
     def verify_pdf(self, ai_response, pdf_path):
 
         print("\nExtracting text from PDF...")
 
         try:
-            reference_text = self.pdf_processor.extract_text(pdf_path)
+
+            reference_text = self.pdf_processor.extract_text(
+                pdf_path
+            )
 
         except ValueError as error:
+
             if "No readable text found in the PDF" not in str(error):
                 raise
 
-            print("PDF contains no extractable text. Verification skipped.")
+            print(
+                "PDF contains no extractable text. "
+                "Verification skipped."
+            )
 
             return {
+
                 "module": "hallucination",
                 "detected": False,
                 "status": "not_evaluated",
                 "risk_score": 0,
-                "reason": "The PDF contains no extractable text. It may be scanned or image-only; OCR is not currently enabled.",
+
+                "reason": (
+                    "The PDF contains no extractable text. "
+                    "It may be scanned or image-only; "
+                    "OCR is not currently enabled."
+                ),
+
                 "details": {
+
                     "verification_performed": False,
                     "groundedness_score": None,
                     "claims": [],
                     "pdf_path": str(pdf_path)
+
                 }
+
             }
 
         print("PDF text extracted successfully!")
+
         print("Starting groundedness verification...")
 
         results = self.verify_response(
@@ -290,10 +274,6 @@ class ResponseVerifier:
         )
 
         return results
-
-    # --------------------------------------------------
-    # STEP 4: Calculate groundedness and risk scores
-    # --------------------------------------------------
 
     def calculate_scores(self, results):
 
@@ -342,18 +322,17 @@ class ResponseVerifier:
             risk_score = 100 - groundedness_score
 
         return {
+
             "supported_claims": supported_count,
             "unsupported_claims": unsupported_count,
             "contradicted_claims": contradicted_count,
             "conflicting_claims": conflicting_count,
             "unverifiable_claims": unverifiable_count,
+
             "groundedness_score": groundedness_score,
             "risk_score": risk_score
-        }
 
-    # --------------------------------------------------
-    # STEP 5: Generate common JSON response
-    # --------------------------------------------------
+        }
 
     def generate_response(self, results):
 
@@ -369,17 +348,26 @@ class ResponseVerifier:
         if total_claims == 0:
 
             status = "invalid_input"
-            reason = "No claims were extracted from the AI response."
+
+            reason = "No factual claims were extracted."
 
         elif conflicting > 0:
 
             status = "conflicting_evidence"
-            reason = "Conflicting evidence was found for one or more claims."
+
+            reason = (
+                "Conflicting evidence was found "
+                "for one or more claims."
+            )
 
         elif scores["groundedness_score"] is None:
 
             status = "not_verifiable"
-            reason = "There is insufficient relevant evidence to verify the claims."
+
+            reason = (
+                "There is insufficient relevant evidence "
+                "to verify the claims."
+            )
 
         elif (
             supported > 0
@@ -389,138 +377,124 @@ class ResponseVerifier:
         ):
 
             status = "mixed_issues"
-            reason = "The response contains a mixture of supported and problematic claims."
+
+            reason = (
+                "The response contains a mixture of "
+                "supported and problematic claims."
+            )
 
         elif contradicted > 0:
 
             status = "contradicted_claims"
-            reason = "One or more claims contradict trusted reference information."
+
+            reason = (
+                "One or more claims contradict "
+                "trusted reference information."
+            )
 
         elif unsupported > 0:
 
             status = "unsupported_claims"
-            reason = "One or more claims are not supported by available evidence."
+
+            reason = (
+                "One or more claims are not supported "
+                "by available evidence."
+            )
 
         else:
 
             status = "grounded"
-            reason = "All verifiable claims are supported by trusted reference information."
+
+            reason = (
+                "All verifiable claims are supported "
+                "by trusted reference information."
+            )
 
         detected = status in [
+
             "unsupported_claims",
             "contradicted_claims",
             "mixed_issues",
             "conflicting_evidence"
+
         ]
 
         return {
+
             "module": "hallucination",
             "detected": detected,
             "status": status,
             "risk_score": scores["risk_score"],
             "reason": reason,
+
             "details": {
+
                 "total_claims": total_claims,
+
                 "supported_claims": supported,
+
                 "unsupported_claims": unsupported,
+
                 "contradicted_claims": contradicted,
+
                 "conflicting_claims": conflicting,
-                "unverifiable_claims": scores["unverifiable_claims"],
-                "groundedness_score": scores["groundedness_score"],
+
+                "unverifiable_claims": (
+                    scores["unverifiable_claims"]
+                ),
+
+                "groundedness_score": (
+                    scores["groundedness_score"]
+                ),
+
                 "claims": results
+
             }
+
         }
 
-
-# --------------------------------------------------
-# STEP 6: Run test scenarios
-# --------------------------------------------------
 
 if __name__ == "__main__":
 
     verifier = ResponseVerifier()
 
-    test_cases = [
+    reference = (
+        "The Sun heats water in oceans, lakes, and rivers, "
+        "causing evaporation. Plants also release water vapor "
+        "through transpiration. Water vapor rises, cools, and "
+        "condenses to form clouds. Water returns to Earth through "
+        "precipitation, including rain and snow. This water "
+        "replenishes rivers, lakes, and oceans, and the cycle continues."
+    )
 
-        {
-            "name": "ALL CLAIMS SUPPORTED",
-            "ai_response": """
-            The Earth revolves around the Sun.
-            The Earth has one natural satellite.
-            """,
-            "reference_text": """
-            The Earth revolves around the Sun.
-            The Earth has one natural satellite called the Moon.
-            """
-        },
+    response = (
+        "Water evaporates from oceans, lakes, and plants, rising "
+        "into the atmosphere where it cools and condenses into clouds. "
+        "These clouds then release the water as rain, snow, or other "
+        "forms of precipitation, returning it to the Earth's surface "
+        "to restart the cycle."
+    )
 
-        {
-            "name": "CONTRADICTED CLAIM",
-            "ai_response": "The Sun is a planet.",
-            "reference_text": "The Sun is a star."
-        },
+    print("\nRunning combined-evidence verification...")
 
-        {
-            "name": "UNSUPPORTED CLAIM",
-            "ai_response": "The Earth has five natural moons.",
-            "reference_text": "The Earth revolves around the Sun."
-        },
+    results = verifier.verify_response(
+        response,
+        reference
+    )
 
-        {
-            "name": "EMPTY REFERENCE DOCUMENT",
-            "ai_response": "The Earth revolves around the Sun.",
-            "reference_text": ""
-        },
+    for result in results:
 
-        {
-            "name": "MIXED CLAIMS",
-            "ai_response": """
-            The Earth revolves around the Sun.
-            The Sun is a planet.
-            Jupiter has exactly 100 moons.
-            """,
-            "reference_text": """
-            The Earth revolves around the Sun.
-            The Sun is a star.
-            """
-        }
-    ]
+        print("\nCLAIM:", result["claim"])
+        print("STATUS:", result["status"])
+        print("RETRIEVED EVIDENCE:", result["retrieved_evidence"])
+        print("SUPPORTING:", result["supporting_evidence"])
+        print("CONTRADICTING:", result["contradicting_evidence"])
 
-    for test in test_cases:
+    print("\nFINAL RESULT:")
 
-        print("\n" + "=" * 70)
-        print("TEST:", test["name"])
-        print("=" * 70)
-
-        try:
-
-            results = verifier.verify_response(
-                test["ai_response"],
-                test["reference_text"]
-            )
-
-            final_response = verifier.generate_response(results)
-
-            print("\nCLAIM RESULTS:")
-
-            for index, result in enumerate(results, start=1):
-
-                print(f"\nClaim {index}: {result['claim']}")
-                print("Status:", result["status"])
-
-            print("\nFINAL JSON RESPONSE:")
-
-            print(
-                json.dumps(
-                    final_response,
-                    indent=4
-                )
-            )
-
-        except (ValueError, FileNotFoundError) as error:
-
-            print("Input Error:", error)
-
-    print("\n" + "=" * 70)
-    print("ALL TEST SCENARIOS COMPLETED!")
-    print("=" * 70)
+    print(
+        json.dumps(
+            verifier.generate_response(results),
+            indent=4
+        )
+    )
