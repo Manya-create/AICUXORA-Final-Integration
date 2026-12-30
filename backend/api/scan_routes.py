@@ -17,8 +17,7 @@ from backend.schemas.scan_schema import (
     ScanExecutionResponse,
 )
 from backend.orchestrator.pipeline import run_security_pipeline
-from modules.module4_hallucination.pdf_processor import PDFProcessor
-
+from backend.services.document_extractor import DocumentExtractor
 
 router = APIRouter(prefix="/scans", tags=["Scan History"])
 
@@ -157,11 +156,22 @@ def execute_scan(
 
 
 # ==========================================
-# PDF UPLOAD ENDPOINT
+
+# ==========================================
+# DOCUMENT UPLOAD ENDPOINT
 # ==========================================
 
-MAX_PDF_SIZE = 10 * 1024 * 1024
+MAX_DOCUMENT_SIZE = 10 * 1024 * 1024
 MAX_EXTRACTED_TEXT = 100000
+
+SUPPORTED_DOCUMENT_EXTENSIONS = {
+    ".pdf",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".docx",
+    ".txt",
+}
 
 
 @router.post(
@@ -176,114 +186,133 @@ def upload_scan(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Extract PDF text and run the existing security pipeline."""
+    """Extract uploaded document text and run the security pipeline."""
 
     temp_path = None
 
     try:
-        if not file.filename or not file.filename.lower().endswith(".pdf"):
+        # 1. Validate filename and extension.
+        if not file.filename:
             raise HTTPException(
                 status_code=400,
-                detail="Only PDF files are supported.",
+                detail="Uploaded filename is missing.",
             )
 
+        extension = os.path.splitext(file.filename)[1].lower()
+
+        if extension not in SUPPORTED_DOCUMENT_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail="Unsupported format. Use PDF, PNG, JPG, JPEG, DOCX or TXT.",
+            )
+
+        # 2. Validate instruction.
         if not input_text.strip() or len(input_text) > 50000:
             raise HTTPException(
                 status_code=422,
                 detail="Instruction must contain between 1 and 50000 characters.",
             )
 
-        file_bytes = file.file.read(MAX_PDF_SIZE + 1)
+        # 3. Read with a strict file-size limit.
+        file_bytes = file.file.read(MAX_DOCUMENT_SIZE + 1)
 
         if not file_bytes:
-            raise HTTPException(status_code=400, detail="Uploaded PDF is empty.")
+            raise HTTPException(
+                status_code=400,
+                detail="Uploaded file is empty.",
+            )
 
-        if len(file_bytes) > MAX_PDF_SIZE:
-            raise HTTPException(status_code=413, detail="PDF exceeds the 10 MB limit.")
+        if len(file_bytes) > MAX_DOCUMENT_SIZE:
+            raise HTTPException(
+                status_code=413,
+                detail="File exceeds the 10 MB limit.",
+            )
 
-        if not file_bytes.startswith(b"%PDF-"):
-            raise HTTPException(status_code=400, detail="Invalid PDF file.")
+        # 4. Save temporarily for secure validation and extraction.
+        with tempfile.NamedTemporaryFile(
+            suffix=extension,
+            delete=False,
+        ) as temp_file:
+            temp_file.write(file_bytes)
+            temp_path = temp_file.name
 
-        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as temp_pdf:
-            temp_pdf.write(file_bytes)
-            temp_path = temp_pdf.name
-
+        # 5. Extract text using the shared extractor.
         try:
-            document_text = PDFProcessor().extract_text(temp_path)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc))
-        except Exception:
-            raise HTTPException(status_code=422, detail="Could not read the PDF.")
+            document_text = DocumentExtractor().extract_text(temp_path)
 
+        except FileNotFoundError:
+            raise HTTPException(
+                status_code=400,
+                detail="Uploaded file could not be accessed.",
+            )
+
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=str(exc),
+            )
+
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=str(exc),
+            )
+
+        except Exception:
+            raise HTTPException(
+                status_code=422,
+                detail="Could not process the uploaded document.",
+            )
+
+        # 6. Enforce extracted text limit.
         if len(document_text) > MAX_EXTRACTED_TEXT:
             raise HTTPException(
                 status_code=413,
-                detail="Extracted PDF text exceeds the 100000-character limit.",
+                detail="Extracted document text exceeds the 100000-character limit.",
             )
 
+        # 7. Treat uploaded content as UNTRUSTED context.
         document_context = (
-            "Uploaded PDF document (untrusted content):\n" + document_text
+            "Uploaded document (untrusted content):\n"
+            + document_text
         )
 
         if context and context.strip():
-            document_context += "\n\nAdditional context:\n" + context.strip()
+            document_context += (
+                "\n\nAdditional context:\n"
+                + context.strip()
+            )
 
         if len(document_context) > MAX_EXTRACTED_TEXT:
             raise HTTPException(
                 status_code=413,
-                detail="Combined PDF text and context exceed the 100000-character limit.",
+                detail="Combined document text and context exceed the 100000-character limit.",
             )
 
+        # 8. Build scan request.
         scan_data = ScanCreate(
             input_text=input_text,
             context=document_context,
             reference_text=None,
         )
 
+        # 9. Execute the existing pipeline and save scan history.
         return execute_scan(scan_data, current_user, db)
 
     except HTTPException:
         raise
+
     except Exception:
         db.rollback()
         raise HTTPException(
             status_code=500,
-            detail="PDF security scan could not be completed.",
+            detail="Document security scan could not be completed.",
         )
+
     finally:
+        # 10. Always clean up temporary files.
         if temp_path and os.path.exists(temp_path):
             os.remove(temp_path)
-
-
-# ==========================================
-# LIST SCAN HISTORY
-# ==========================================
-
-@router.get("/", response_model=ScanListResponse)
-def list_scans(
-    skip: int = Query(default=0, ge=0),
-    limit: int = Query(default=20, ge=1, le=100),
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    scans = crud.get_scans_by_user(
-        db=db,
-        user_id=current_user.id,
-        skip=skip,
-        limit=limit,
-    )
-
-    total = db.scalar(
-        select(func.count())
-        .select_from(ScanHistory)
-        .where(ScanHistory.user_id == current_user.id)
-    ) or 0
-
-    return {
-        "total": total,
-        "scans": scans,
-    }
-
 
 # ==========================================
 # GET ONE SCAN

@@ -35,3 +35,9 @@ Thumbs.db
 **/*.bak
 **/*.before_*
 **/*_before_*
+# Temporary document upload test files
+test_document.docx
+test_document.pdf
+test_image.jpg
+test_image.png
+test_scanned.pdf

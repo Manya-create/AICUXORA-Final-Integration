@@ -88,11 +88,24 @@ def scan(payload, token):
     return post(f"{API_BASE_URL}/scans/", payload, token)
 
 
-def upload_pdf(filename, file_data, input_text, context, token):
+
+def upload_file(filename, file_data, input_text, context, token):
+    """Upload a supported document to the backend security scanner."""
+
+    import mimetypes
+
+    content_type, _ = mimetypes.guess_type(filename)
+
     files = {
-        "file": (filename, file_data, "application/pdf")
+        "file": (
+            filename,
+            file_data,
+            content_type or "application/octet-stream",
+        )
     }
+
     form_data = {"input_text": input_text}
+
     if context:
         form_data["context"] = context
 
@@ -101,7 +114,19 @@ def upload_pdf(filename, file_data, input_text, context, token):
         f"{API_BASE_URL}/scans/upload",
         token=token,
         files=files,
-        data=form_data
+        data=form_data,
+    )
+
+
+def upload_pdf(filename, file_data, input_text, context, token):
+    """Backward-compatible PDF upload wrapper."""
+
+    return upload_file(
+        filename,
+        file_data,
+        input_text,
+        context,
+        token,
     )
 
 

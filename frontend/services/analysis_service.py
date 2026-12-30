@@ -100,15 +100,30 @@ def _record_from_response(raw, input_type):
     }
 
 
-def _live_analyze(text, input_type, context="", reference_text="", pdf_data=None):
-    token = st.session_state.get("access_token")
-    if not token:
-        raise api_client.APIError("Please log in before running an analysis.")
 
-    if pdf_data:
-        filename, file_bytes = pdf_data
-        raw = api_client.upload_pdf(
-            filename, file_bytes, text, context, token
+def _live_analyze(
+    text,
+    input_type,
+    context="",
+    reference_text="",
+    file_data=None,
+):
+    token = st.session_state.get("access_token")
+
+    if not token:
+        raise api_client.APIError(
+            "Please log in before running an analysis."
+        )
+
+    if file_data:
+        filename, file_bytes = file_data
+
+        raw = api_client.upload_file(
+            filename,
+            file_bytes,
+            text,
+            context,
+            token,
         )
     else:
         payload = {
@@ -116,6 +131,7 @@ def _live_analyze(text, input_type, context="", reference_text="", pdf_data=None
             "context": context or None,
             "reference_text": reference_text or None,
         }
+
         raw = api_client.scan(payload, token)
 
     return _record_from_response(raw, input_type)
@@ -196,16 +212,21 @@ def run_and_save(text, input_type, **extra):
     return record
 
 
-def upload_pdf_and_save(filename, file_bytes):
+
+def upload_file_and_save(filename, file_bytes):
     record = _live_analyze(
-        "Analyze the uploaded PDF document.",
+        "Analyze the uploaded document.",
         "file",
-        pdf_data=(filename, file_bytes)
+        file_data=(filename, file_bytes),
     )
+
     st.session_state.history.append(record)
     return record
 
 
+def upload_pdf_and_save(filename, file_bytes):
+    """Backward-compatible PDF upload wrapper."""
+    return upload_file_and_save(filename, file_bytes)
 def latest():
     own = [
         record for record in st.session_state.history
