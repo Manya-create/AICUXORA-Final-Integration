@@ -16,17 +16,9 @@ from presidio_analyzer import (
 # =========================================================
 
 analyzer = AnalyzerEngine()
-
-_nlp = None
-
-
 def get_nlp():
-    global _nlp
-
-    if _nlp is None:
-        _nlp = spacy.load("en_core_web_lg")
-
-    return _nlp
+    # Reuse the spaCy model already loaded by Presidio.
+    return analyzer.nlp_engine.nlp["en"]
 
 
 # =========================================================
