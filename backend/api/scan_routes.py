@@ -1,8 +1,18 @@
 
 import os
 import tempfile
+import traceback
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    status,
+    UploadFile,
+    File,
+    Form,
+)
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -18,6 +28,7 @@ from backend.schemas.scan_schema import (
 )
 from backend.orchestrator.pipeline import run_security_pipeline
 from backend.services.document_extractor import DocumentExtractor
+
 
 router = APIRouter(prefix="/scans", tags=["Scan History"])
 
@@ -111,20 +122,14 @@ def execute_scan(
             risk_score=result["risk_score"],
             decision=result["decision"],
             reason=result["reason"],
-
-            # Original detections are preserved.
             module_results=safe_original_module_results,
-
             details={
                 "provider": result.get("provider"),
                 "model": result.get("model"),
                 "redaction_applied": result["redaction_applied"],
                 "verification_performed": result["verification_performed"],
-
-                # Latest results after redaction and rechecking.
                 "latest_module_results": safe_module_results,
             },
-
             redacted_text=safe_input,
         )
 
@@ -147,15 +152,14 @@ def execute_scan(
         raise
 
     except Exception:
+        traceback.print_exc()
         db.rollback()
+
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Security scan could not be completed.",
         )
 
-
-
-# ==========================================
 
 # ==========================================
 # DOCUMENT UPLOAD ENDPOINT
@@ -203,7 +207,9 @@ def upload_scan(
         if extension not in SUPPORTED_DOCUMENT_EXTENSIONS:
             raise HTTPException(
                 status_code=400,
-                detail="Unsupported format. Use PDF, PNG, JPG, JPEG, DOCX or TXT.",
+                detail=(
+                    "Unsupported format. Use PDF, PNG, JPG, JPEG, DOCX or TXT."
+                ),
             )
 
         # 2. Validate instruction.
@@ -259,6 +265,7 @@ def upload_scan(
             )
 
         except Exception:
+            traceback.print_exc()
             raise HTTPException(
                 status_code=422,
                 detail="Could not process the uploaded document.",
@@ -268,7 +275,9 @@ def upload_scan(
         if len(document_text) > MAX_EXTRACTED_TEXT:
             raise HTTPException(
                 status_code=413,
-                detail="Extracted document text exceeds the 100000-character limit.",
+                detail=(
+                    "Extracted document text exceeds the 100000-character limit."
+                ),
             )
 
         # 7. Treat uploaded content as UNTRUSTED context.
@@ -286,7 +295,10 @@ def upload_scan(
         if len(document_context) > MAX_EXTRACTED_TEXT:
             raise HTTPException(
                 status_code=413,
-                detail="Combined document text and context exceed the 100000-character limit.",
+                detail=(
+                    "Combined document text and context exceed "
+                    "the 100000-character limit."
+                ),
             )
 
         # 8. Build scan request.
@@ -303,9 +315,11 @@ def upload_scan(
         raise
 
     except Exception:
+        traceback.print_exc()
         db.rollback()
+
         raise HTTPException(
-            status_code=500,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Document security scan could not be completed.",
         )
 
@@ -313,6 +327,39 @@ def upload_scan(
         # 10. Always clean up temporary files.
         if temp_path and os.path.exists(temp_path):
             os.remove(temp_path)
+
+# ==========================================
+# GET ALL SCANS FOR CURRENT USER
+# ==========================================
+
+@router.get("/", response_model=ScanListResponse)
+def get_scans(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """List authenticated user's scan history."""
+
+    scans = db.scalars(
+        select(ScanHistory)
+        .where(ScanHistory.user_id == current_user.id)
+        .order_by(ScanHistory.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+    ).all()
+
+    total = db.scalar(
+        select(func.count())
+        .select_from(ScanHistory)
+        .where(ScanHistory.user_id == current_user.id)
+    ) or 0
+
+    return {
+        "total": total,
+        "scans": scans,
+    }
+
 
 # ==========================================
 # GET ONE SCAN

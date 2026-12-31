@@ -101,12 +101,17 @@ class DocumentExtractor:
 
         # Read file signature.
         with open(file_path, "rb") as file:
-            header = file.read(16)
+
+            if extension == ".pdf":
+                # PDF headers can occur within the first 1024 bytes.
+                header = file.read(1024)
+            else:
+                header = file.read(16)
 
         # PDF validation.
         if extension == ".pdf":
 
-            if not header.startswith(b"%PDF-"):
+            if b"%PDF-" not in header:
                 raise ValueError(
                     "Invalid PDF file signature."
                 )

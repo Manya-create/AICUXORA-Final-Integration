@@ -1,4 +1,4 @@
-
+import os
 from pathlib import Path
 
 from sqlalchemy import create_engine
@@ -13,7 +13,11 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 DATABASE_FILE = BACKEND_DIR / "aicuxora.db"
 
-DATABASE_URL = f"sqlite:///{DATABASE_FILE.as_posix()}"
+# Use Railway's environment variable when available.
+# Otherwise, use the existing local SQLite database.
+DATABASE_URL = os.getenv("DATABASE_URL") or (
+    f"sqlite:///{DATABASE_FILE.as_posix()}"
+)
 
 
 # ---------------------------------------
@@ -22,7 +26,11 @@ DATABASE_URL = f"sqlite:///{DATABASE_FILE.as_posix()}"
 
 engine = create_engine(
     DATABASE_URL,
-    connect_args={"check_same_thread": False},
+    connect_args=(
+        {"check_same_thread": False}
+        if DATABASE_URL.startswith("sqlite")
+        else {}
+    ),
     echo=False
 )
 

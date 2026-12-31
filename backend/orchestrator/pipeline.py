@@ -1,4 +1,4 @@
-﻿
+
 from modules.module1_direct_injection.integration import (
     run_direct_injection_check,
 )
@@ -224,24 +224,44 @@ def run_security_pipeline(
     # These results are not overwritten by the second scan.
     original_module_results = module_results
 
+
     # -------------------------------------------------
     # STAGE 2: HANDLE REDACTION
     # -------------------------------------------------
 
-    if decision == "REDACT":
+    data_result = next(
+        result for result in module_results
+        if result["module"] == "data_leakage"
+    )
 
-        data_result = next(
-            result for result in module_results
-            if result["module"] == "data_leakage"
-        )
+    redaction_required = bool(
+        data_result.get("redaction_required")
+    )
 
-        prompt = data_result["redacted_text"]
-        context = data_result["redacted_context"] or ""
+    if redaction_required:
+
+        sanitized_prompt = data_result.get("redacted_text")
+        sanitized_context = data_result.get("redacted_context")
+
+        if not isinstance(sanitized_prompt, str):
+            raise RuntimeError(
+                "Module 3 did not return sanitized prompt text."
+            )
+
+        if context and not isinstance(sanitized_context, str):
+            raise RuntimeError(
+                "Module 3 did not return sanitized context text."
+            )
+
+        prompt = sanitized_prompt
+        context = sanitized_context or ""
 
         redaction_applied = True
 
-        # Re-run every pre-generation security check
-        # on the sanitized prompt and context.
+    # Only an original REDACT decision may be reconsidered
+    # after sanitization. BLOCK and REVIEW remain unchanged.
+    if decision == "REDACT" and redaction_required:
+
         module_results = _run_pre_generation_checks(
             prompt,
             context,
@@ -255,7 +275,6 @@ def run_security_pipeline(
         decision = pre_generation_decision["decision"]
         reason = pre_generation_decision["reason"]
         overall_risk_score = pre_generation_decision["overall_risk_score"]
-
     # -------------------------------------------------
     # STAGE 3: BLOCK OR REVIEW BEFORE AI GENERATION
     # -------------------------------------------------

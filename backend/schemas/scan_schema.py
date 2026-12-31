@@ -14,7 +14,7 @@ class ScanCreate(BaseModel):
     # Optional trusted reference for Module 4 verification.
     reference_text: str | None = Field(
         default=None,
-        max_length=100000
+        max_length=100000,
     )
 
 
@@ -28,7 +28,10 @@ class ScanResponse(BaseModel):
     input_text: str
     context: str | None
     decision: str
-    overall_risk_score: int
+
+    # Preserve decimal risk scores.
+    overall_risk_score: float
+
     created_at: datetime
 
 
@@ -46,7 +49,7 @@ class ScanExecutionResponse(BaseModel):
     report_id: int
 
     decision: str
-    risk_score: int
+    risk_score: float
     reason: str
 
     response: str | None = None

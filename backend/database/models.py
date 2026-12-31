@@ -5,6 +5,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Float,
     Integer,
     String,
     Text,
@@ -64,7 +65,6 @@ class User(Base):
         nullable=False
     )
 
-    # One user can have multiple scans.
     scans: Mapped[list["ScanHistory"]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan"
@@ -106,8 +106,8 @@ class ScanHistory(Base):
         nullable=False
     )
 
-    overall_risk_score: Mapped[int] = mapped_column(
-        Integer,
+    overall_risk_score: Mapped[float] = mapped_column(
+        Float,
         nullable=False
     )
 
@@ -117,12 +117,10 @@ class ScanHistory(Base):
         nullable=False
     )
 
-    # Each scan belongs to one user.
     user: Mapped["User"] = relationship(
         back_populates="scans"
     )
 
-    # Each scan has one security report.
     report: Mapped["SecurityReport | None"] = relationship(
         back_populates="scan",
         cascade="all, delete-orphan",
@@ -151,8 +149,8 @@ class SecurityReport(Base):
         index=True
     )
 
-    risk_score: Mapped[int] = mapped_column(
-        Integer,
+    risk_score: Mapped[float] = mapped_column(
+        Float,
         nullable=False
     )
 
@@ -187,7 +185,6 @@ class SecurityReport(Base):
         nullable=False
     )
 
-    # Each report belongs to one scan.
     scan: Mapped["ScanHistory"] = relationship(
         back_populates="report"
     )
