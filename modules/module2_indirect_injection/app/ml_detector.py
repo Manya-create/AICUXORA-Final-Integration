@@ -42,6 +42,21 @@ def load_samples(file_path):
 # ==================================================
 # STEP 2: Load training and testing datasets
 # ==================================================
+def load_training_samples():
+    base_path = (
+        Path(__file__).resolve().parent.parent
+        / "datasets"
+        / "prepared"
+    )
+
+    benign_train = load_samples(base_path / "benign_train.jsonl")
+    injected_train = load_samples(base_path / "injected_train.jsonl")
+
+    train_samples = benign_train + injected_train
+
+    print("Training samples:", len(train_samples))
+
+    return train_samples
 
 def load_all_samples():
 

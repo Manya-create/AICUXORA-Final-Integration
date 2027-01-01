@@ -226,6 +226,7 @@ class ContextPersonRecognizer(EntityRecognizer):
 analyzer.registry.add_recognizer(ContextPersonRecognizer())
 
 
+
 # =========================================================
 # 9. ORGANIZATION RECOGNIZER USING SPACY
 # =========================================================
@@ -290,7 +291,13 @@ class OrganizationRecognizer(EntityRecognizer):
 
     def analyze(self, text, entities, nlp_artifacts=None):
 
-        doc = get_nlp()(text)
+        # Reuse the spaCy document already processed by Presidio.
+        # Avoid running the NLP pipeline a second time.
+        if nlp_artifacts is not None:
+            doc = nlp_artifacts.tokens
+        else:
+            # Fallback for standalone recognizer execution.
+            doc = get_nlp()(text)
 
         results = []
 
@@ -335,10 +342,7 @@ class OrganizationRecognizer(EntityRecognizer):
             if normalized_value in self.blacklist:
                 continue
 
-            # FIX: Ignore this generic document heading.
-            # It was incorrectly detected as an organization.
-            # This exact-match filter does not disable real
-            # organization detection.
+            # Ignore generic document heading.
             if re.fullmatch(
                 r"aicuxora\s+document\s+security\s+test",
                 normalized_value,
@@ -346,8 +350,7 @@ class OrganizationRecognizer(EntityRecognizer):
             ):
                 continue
 
-            # Do not classify a person's email signature
-            # as an organization.
+            # Do not classify a person's email signature as an organization.
             if (
                 "\n" in value
                 and re.search(
@@ -450,7 +453,6 @@ class OrganizationRecognizer(EntityRecognizer):
 analyzer.registry.add_recognizer(
     OrganizationRecognizer()
 )
-
 
 # =========================================================
 # 10. USERNAME RECOGNIZER

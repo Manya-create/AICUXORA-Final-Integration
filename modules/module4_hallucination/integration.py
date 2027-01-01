@@ -1,5 +1,5 @@
 
-from modules.module4_hallucination.response_verifier import ResponseVerifier
+
 
 
 # ==========================================
@@ -14,6 +14,8 @@ def initialize_verifier():
     Initialize the heavyweight transformer models once.
     Reuse the same verifier for future requests.
     """
+
+    from modules.module4_hallucination.response_verifier import ResponseVerifier
 
     global _verifier
 

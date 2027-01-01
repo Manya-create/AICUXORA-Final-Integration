@@ -28,9 +28,8 @@ if existing_app is not None:
 # ==========================================
 # IMPORT MODULE 2 FUNCTIONS
 # ==========================================
-
 from app.ml_detector import (
-    load_all_samples,
+    load_training_samples,
     train_model,
     hybrid_predict
 )
@@ -53,8 +52,7 @@ def initialize_model():
     if _model is not None:
         return _model
 
-    train_samples, test_samples = load_all_samples()
-
+    train_samples = load_training_samples()
     _model = train_model(train_samples)
 
     print("MODULE 2 MODEL INITIALIZED SUCCESSFULLY")

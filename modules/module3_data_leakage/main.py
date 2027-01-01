@@ -1,19 +1,19 @@
 
-try:
-    from .detector import detect_sensitive_data
-    from .risk_scorer import calculate_risk, RISK_WEIGHTS
-    from .redactor import redact_sensitive_data
-    from .access_control import check_authorization
-    from .security_report import generate_security_report
-except ImportError:
-    from detector import detect_sensitive_data
-    from risk_scorer import calculate_risk, RISK_WEIGHTS
-    from redactor import redact_sensitive_data
-    from access_control import check_authorization
-    from security_report import generate_security_report
-
-
 def run_data_leakage_prevention(input_data):
+
+    # Lazy imports: load Module 3 dependencies only when a scan runs.
+    try:
+        from .detector import detect_sensitive_data
+        from .risk_scorer import RISK_WEIGHTS
+        from .redactor import redact_sensitive_data
+        from .access_control import check_authorization
+        from .security_report import generate_security_report
+    except ImportError:
+        from detector import detect_sensitive_data
+        from risk_scorer import RISK_WEIGHTS
+        from redactor import redact_sensitive_data
+        from access_control import check_authorization
+        from security_report import generate_security_report
 
     text = input_data["text"]
     context = input_data.get("context")
